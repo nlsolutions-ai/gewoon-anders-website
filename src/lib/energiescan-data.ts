@@ -53,11 +53,11 @@ export const gebieden: Gebied[] = [
     results: {
       low: {
         title: "Er is hier veel rust",
-        text: "Je houdt je energie redelijk in balans, of je merkt op tijd wanneer je moet bijsturen. Blijf goed letten op je vroege signalen.",
+        text: "Je houdt je energie redelijk in balans, of je merkt op tijd wanneer je moet bijsturen. Houd vast wat daarbij helpt, ook in drukke weken.",
       },
       mid: {
         title: "Hier valt iets te winnen",
-        text: "Je energie raakt met enige regelmaat op, en herstel kost tijd. Waarschijnlijk merk je een terugval pas als hij er al is. Je vroege signalen leren herkennen maakt veel verschil.",
+        text: "Je energie raakt met enige regelmaat op, en herstel kost tijd. Waarschijnlijk merk je een terugval pas als hij er al is. Dat signaal komt bij veel breinen nu eenmaal laat. Bijhouden wat je werk je kost, werkt daarom beter dan erop wachten.",
       },
       high: {
         title: "Hier lekt je energie weg",
@@ -101,7 +101,7 @@ export const gebieden: Gebied[] = [
       },
       mid: {
         title: "Hier valt iets te winnen",
-        text: "Je grenzen staan soms wel en soms niet. Vaak weet je heus wel waar je grens ligt, maar ontbreken de woorden om hem te stellen. Dat is goed te leren.",
+        text: "Je grenzen staan soms wel en soms niet. Vaak merk je pas achteraf dat iets te veel was. Een grens die je vooraf vastlegt, werkt dan beter dan een grens die je op het moment zelf moet voelen.",
       },
       high: {
         title: "Hier lekt je energie weg",

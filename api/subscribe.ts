@@ -4,18 +4,19 @@
  * Vercel Edge Function. Ontvangt { email, tag, firstName?, answers? } van de
  * opt-in formulieren en verstuurt via Resend:
  *   1. de bezoeker: de gevraagde download, of bij een scan de volledige uitslag;
- *   2. hallo@: een meldingsmail met de aanmelding, reply-to op de aanmelder.
+ *   2. hallo@: een kopie van diezelfde mail, met bovenin een kader met naam,
+ *      e-mail, datum en scan. Reply-to staat op de aanmelder.
  *
  * Omgevingsvariabelen (Vercel project settings):
  *   RESEND_API_KEY     verplicht. Sleutel met "Sending access", beperkt tot gewoonanders.nu
  *   MAIL_FROM          optioneel. Standaard "Jurgen van Gewoon Anders <hallo@gewoonanders.nu>"
  *   MAIL_REPLY_TO      optioneel. Standaard hallo@gewoonanders.nu
- *   LEAD_NOTIFY_TO     optioneel. Waar de meldingsmails heen gaan, standaard hallo@gewoonanders.nu
+ *   LEAD_NOTIFY_TO     optioneel. Waar de kopieën heen gaan, standaard hallo@gewoonanders.nu
  */
 import {
   ANSWER_COUNT,
   TAGS,
-  buildLeadEmail,
+  buildAdminCopy,
   buildVisitorEmail,
   parseAnswers,
   type Tag,
@@ -56,7 +57,7 @@ function amsterdamNow(): string {
   try {
     return new Date().toLocaleString("nl-NL", {
       timeZone: "Europe/Amsterdam",
-      dateStyle: "medium",
+      dateStyle: "long",
       timeStyle: "short",
     });
   } catch {
@@ -167,7 +168,7 @@ export default async function handler(req: Request) {
     );
   }
 
-  const lead = buildLeadEmail({ tag, email, firstName, answers, when: amsterdamNow() });
+  const lead = buildAdminCopy({ tag, email, firstName, answers, when: amsterdamNow() });
   const notified = await sendMail(
     apiKey,
     {
@@ -182,8 +183,8 @@ export default async function handler(req: Request) {
     `lead-${fingerprint}`,
   );
   if (!notified.ok) {
-    // De bezoeker heeft zijn mail; een gemiste melding mag de aanmelding niet laten mislukken.
-    console.error(`[subscribe] meldingsmail mislukt (${tag}): ${notified.status} ${notified.detail}`);
+    // De bezoeker heeft zijn mail; een gemiste kopie mag de aanmelding niet laten mislukken.
+    console.error(`[subscribe] kopie voor hallo@ mislukt (${tag}): ${notified.status} ${notified.detail}`);
   }
 
   return json({ ok: true });
