@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowUpRight, Check, Loader2 } from "lucide-react";
 
 type Props = {
-  /** AC-tag identifier matching the allow-list in /api/subscribe */
+  /** Onderwerp; moet in de lijst TAGS in api/_emails.ts staan */
   tag:
     | "energiescan"
     | "masking-check"
@@ -18,6 +18,8 @@ type Props = {
   askFirstName?: boolean;
   /** Dark variant inverts colours for use on dark cards */
   variant?: "light" | "dark";
+  /** Bij een scan: de antwoorden (1-4), zodat de uitslag mee in de mail kan */
+  answers?: number[];
   /** Called after a successful POST so the parent can unlock content */
   onSuccess?: (data: { email: string; firstName: string }) => void;
   /** Custom success state — if provided, replaces the default "Check je inbox" message */
@@ -31,6 +33,7 @@ export function OptInForm({
   help = "Eén bevestigingsmail, en daarna hooguit een paar mails over hoe ik werk. Uitschrijven met één klik.",
   askFirstName = false,
   variant = "light",
+  answers,
   onSuccess,
   successContent,
 }: Props) {
@@ -55,6 +58,7 @@ export function OptInForm({
           email: email.trim(),
           firstName: firstName.trim(),
           tag,
+          ...(answers ? { answers } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));

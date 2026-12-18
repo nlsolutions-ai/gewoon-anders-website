@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Check, Download, Lock, RotateCcw } from "lucide-react";
 import {
   answerOptions,
+  energyTopLine,
   gebieden,
   interpret,
   scoresByGebied,
@@ -415,12 +416,7 @@ function Results({
     }
   }
 
-  const topLine =
-    totalEnergyLeaks === 0
-      ? "Geen acute energielekken. Mooi punt om vanuit te bouwen."
-      : totalEnergyLeaks === 1
-        ? "Eén gebied waar energie weglekt. Daar is winst te halen."
-        : `${totalEnergyLeaks} gebieden waar energie weglekt. Dat verklaart waarschijnlijk veel.`;
+  const topLine = energyTopLine(totalEnergyLeaks);
 
   return (
     <section className="mx-auto max-w-3xl px-6 py-14 lg:px-10 lg:py-20">
@@ -465,6 +461,7 @@ function Results({
               askFirstName
               ctaLabel="Ontgrendel mijn uitslag"
               help="Eén bevestigingsmail, en daarna hooguit een paar mails over hoe ik werk. Uitschrijven met één klik."
+              answers={answers}
               onSuccess={handleUnlock}
               successContent={
                 <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5">

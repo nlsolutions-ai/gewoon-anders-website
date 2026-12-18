@@ -454,6 +454,7 @@ function Results({
               askFirstName
               ctaLabel="Ontgrendel mijn uitslag"
               help="Eén bevestigingsmail, en daarna hooguit een paar mails over hoe ik werk. Uitschrijven met één klik."
+              answers={answers}
               onSuccess={handleUnlock}
               successContent={
                 <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5">

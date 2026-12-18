@@ -1,36 +1,29 @@
 /**
  * /api/subscribe
  *
- * Vercel Edge Function. Receives { email, tag } and pushes the contact
- * to ActiveCampaign with the right tag attached.
+ * Vercel Edge Function. Ontvangt { email, tag, firstName?, answers? } van de
+ * opt-in formulieren en verstuurt via Resend:
+ *   1. de bezoeker: de gevraagde download, of bij een scan de volledige uitslag;
+ *   2. hallo@: een meldingsmail met de aanmelding, reply-to op de aanmelder.
  *
- * Required environment variables (set in Vercel project settings):
- *   AC_API_URL                       — e.g. https://accountname.api-us1.com
- *   AC_API_KEY                       — Settings > Developer > API key
- *   AC_LIST_ID                       — numeric ID of the opt-in list (primary)
- *   AC_LIST_ID_MASTER (optional)     — numeric ID of the master/CRM list
- *   AC_TAG_ENERGIESCAN               — numeric tag ID for energiescan freebie
- *   AC_TAG_MASKING_CHECK             — numeric tag ID for masking-check freebie
- *   AC_TAG_PRIJZEN_SPIEKBRIEFJE      — numeric tag ID for prijzen-spiekbriefje
- *   AC_TAG_MIJN_WEEK_MIJN_BREIN      — numeric tag ID for mijn week mijn brein
+ * Omgevingsvariabelen (Vercel project settings):
+ *   RESEND_API_KEY     verplicht. Sleutel met "Sending access", beperkt tot gewoonanders.nu
+ *   MAIL_FROM          optioneel. Standaard "Jurgen van Gewoon Anders <hallo@gewoonanders.nu>"
+ *   MAIL_REPLY_TO      optioneel. Standaard hallo@gewoonanders.nu
+ *   LEAD_NOTIFY_TO     optioneel. Waar de meldingsmails heen gaan, standaard hallo@gewoonanders.nu
  */
+import {
+  ANSWER_COUNT,
+  TAGS,
+  buildLeadEmail,
+  buildVisitorEmail,
+  parseAnswers,
+  type Tag,
+} from "./_emails";
 
 export const config = { runtime: "edge" };
 
-const ALLOWED_TAGS = [
-  "energiescan",
-  "masking-check",
-  "prijzen-spiekbriefje",
-  "mijn-week-mijn-brein",
-] as const;
-type AllowedTag = (typeof ALLOWED_TAGS)[number];
-
-const TAG_ENV_MAP: Record<AllowedTag, string> = {
-  energiescan: "AC_TAG_ENERGIESCAN",
-  "masking-check": "AC_TAG_MASKING_CHECK",
-  "prijzen-spiekbriefje": "AC_TAG_PRIJZEN_SPIEKBRIEFJE",
-  "mijn-week-mijn-brein": "AC_TAG_MIJN_WEEK_MIJN_BREIN",
-};
+const RESEND_ENDPOINT = "https://api.resend.com/emails";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -40,8 +33,61 @@ function json(body: unknown, status = 200) {
 }
 
 function isValidEmail(email: string): boolean {
-  // Simple but pragmatic check
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+}
+
+/** Naam opschonen: geen stuurtekens, geen regeleindes, maximaal 80 tekens. */
+function cleanName(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function amsterdamNow(): string {
+  try {
+    return new Date().toLocaleString("nl-NL", {
+      timeZone: "Europe/Amsterdam",
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  } catch {
+    return new Date().toISOString();
+  }
+}
+
+type SendResult = { ok: true } | { ok: false; status: number; detail: string };
+
+async function sendMail(
+  apiKey: string,
+  body: Record<string, unknown>,
+  idempotencyKey: string,
+): Promise<SendResult> {
+  try {
+    const res = await fetch(RESEND_ENDPOINT, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: JSON.stringify(body),
+    });
+    // 409 = deze sleutel is vandaag al verwerkt (dubbelklik of opnieuw versturen):
+    // de mail is dan al onderweg, dus dat telt als gelukt.
+    if (res.ok || res.status === 409) return { ok: true };
+    return { ok: false, status: res.status, detail: (await res.text()).slice(0, 300) };
+  } catch (err) {
+    return { ok: false, status: 0, detail: String(err).slice(0, 300) };
+  }
 }
 
 export default async function handler(req: Request) {
@@ -49,98 +95,95 @@ export default async function handler(req: Request) {
     return json({ error: "Method not allowed" }, 405);
   }
 
-  let payload: { email?: string; tag?: string; firstName?: string };
+  let payload: { email?: unknown; tag?: unknown; firstName?: unknown; answers?: unknown };
   try {
     payload = await req.json();
   } catch {
-    return json({ error: "Invalid JSON" }, 400);
+    return json({ error: "Ongeldige aanvraag." }, 400);
   }
 
-  const email = (payload.email ?? "").trim().toLowerCase();
-  const tag = (payload.tag ?? "").trim();
-  const firstName = (payload.firstName ?? "").trim().slice(0, 80);
+  const email = String(payload.email ?? "").trim().toLowerCase();
+  const tagRaw = String(payload.tag ?? "").trim();
+  const firstName = cleanName(payload.firstName);
 
   if (!email || !isValidEmail(email)) {
     return json({ error: "Geen geldig e-mailadres." }, 400);
   }
-  if (!ALLOWED_TAGS.includes(tag as AllowedTag)) {
+  if (!(TAGS as readonly string[]).includes(tagRaw)) {
     return json({ error: "Onbekend onderwerp." }, 400);
   }
+  const tag = tagRaw as Tag;
 
-  const baseUrl = process.env.AC_API_URL;
-  const apiKey = process.env.AC_API_KEY;
-  const listId = process.env.AC_LIST_ID;
-  const tagId = process.env[TAG_ENV_MAP[tag as AllowedTag]];
+  // Bij een scan: alleen een complete, geldige reeks antwoorden gebruiken. Klopt
+  // die niet, dan gaat er een mail zonder uitslag uit in plaats van een fout.
+  const expected = ANSWER_COUNT[tag];
+  const answers = expected ? parseAnswers(payload.answers, expected) : null;
 
-  if (!baseUrl || !apiKey || !listId || !tagId) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) {
+    console.error("[subscribe] RESEND_API_KEY ontbreekt");
     return json(
       {
-        error: "Server is nog niet volledig geconfigureerd. Stuur even een mail.",
+        error: "Versturen staat nog niet aan. Mail even naar hallo@gewoonanders.nu, dan stuur ik het je zelf.",
         configured: false,
       },
       503,
     );
   }
 
-  const acHeaders = {
-    "Api-Token": apiKey,
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  };
+  const from = process.env.MAIL_FROM || "Jurgen van Gewoon Anders <hallo@gewoonanders.nu>";
+  const replyTo = process.env.MAIL_REPLY_TO || "hallo@gewoonanders.nu";
+  const leadTo = process.env.LEAD_NOTIFY_TO || "hallo@gewoonanders.nu";
 
-  // 1. Create or update contact
-  let contactId: string | undefined;
-  try {
-    const contactBody: Record<string, string> = { email };
-    if (firstName) contactBody.firstName = firstName;
-    const syncRes = await fetch(`${baseUrl}/api/3/contact/sync`, {
-      method: "POST",
-      headers: acHeaders,
-      body: JSON.stringify({ contact: contactBody }),
-    });
-    if (!syncRes.ok) {
-      const text = await syncRes.text();
-      return json({ error: "AC sync failed", details: text.slice(0, 500) }, 502);
-    }
-    const data = (await syncRes.json()) as { contact?: { id?: string } };
-    contactId = data.contact?.id;
-    if (!contactId) {
-      return json({ error: "AC sync returned no contact id" }, 502);
-    }
-  } catch (err) {
-    return json({ error: "Network error to AC (sync)", details: String(err) }, 502);
+  // Eén mail per adres, onderwerp en uitslag per dag: een dubbelklik of opnieuw
+  // versturen levert geen tweede mail op.
+  const day = new Date().toISOString().slice(0, 10);
+  const fingerprint = await sha256Hex(
+    `${tag}|${email}|${answers ? answers.join("") : ""}|${day}`,
+  );
+
+  const visitor = buildVisitorEmail(tag, firstName, answers);
+  const sent = await sendMail(
+    apiKey,
+    {
+      from,
+      to: [email],
+      reply_to: replyTo,
+      subject: visitor.subject,
+      html: visitor.html,
+      text: visitor.text,
+      tags: [{ name: "type", value: tag }],
+    },
+    `visitor-${fingerprint}`,
+  );
+  if (!sent.ok) {
+    // Geen e-mailadres in de log; wel waarom Resend weigerde.
+    console.error(`[subscribe] mail naar bezoeker mislukt (${tag}): ${sent.status} ${sent.detail}`);
+    return json(
+      {
+        error: "Het versturen lukte even niet. Probeer het zo nog eens, of mail naar hallo@gewoonanders.nu.",
+      },
+      502,
+    );
   }
 
-  // 2. Add to opt-in list (and optional master list). Status 1 = subscribed.
-  const masterListId = process.env.AC_LIST_ID_MASTER;
-  const listsToJoin = [listId, masterListId].filter(Boolean) as string[];
-  for (const lid of listsToJoin) {
-    try {
-      await fetch(`${baseUrl}/api/3/contactLists`, {
-        method: "POST",
-        headers: acHeaders,
-        body: JSON.stringify({
-          contactList: { list: lid, contact: contactId, status: 1 },
-        }),
-      });
-    } catch {
-      // Swallow individual list errors. Tag below is the primary signal.
-    }
-  }
-
-  // 3. Add tag
-  try {
-    const tagRes = await fetch(`${baseUrl}/api/3/contactTags`, {
-      method: "POST",
-      headers: acHeaders,
-      body: JSON.stringify({ contactTag: { contact: contactId, tag: tagId } }),
-    });
-    if (!tagRes.ok) {
-      const text = await tagRes.text();
-      return json({ error: "AC tag failed", details: text.slice(0, 500) }, 502);
-    }
-  } catch (err) {
-    return json({ error: "Network error to AC (tag)", details: String(err) }, 502);
+  const lead = buildLeadEmail({ tag, email, firstName, answers, when: amsterdamNow() });
+  const notified = await sendMail(
+    apiKey,
+    {
+      from,
+      to: [leadTo],
+      reply_to: email,
+      subject: lead.subject,
+      html: lead.html,
+      text: lead.text,
+      tags: [{ name: "type", value: "lead" }],
+    },
+    `lead-${fingerprint}`,
+  );
+  if (!notified.ok) {
+    // De bezoeker heeft zijn mail; een gemiste melding mag de aanmelding niet laten mislukken.
+    console.error(`[subscribe] meldingsmail mislukt (${tag}): ${notified.status} ${notified.detail}`);
   }
 
   return json({ ok: true });

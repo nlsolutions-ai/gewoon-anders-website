@@ -188,3 +188,10 @@ export function scoresByGebied(answers: number[]): Record<number, number> {
   });
   return result;
 }
+
+/** Samenvattingszin boven de uitslag. Gedeeld door de pagina en de uitslagmail. */
+export function energyTopLine(leaks: number): string {
+  if (leaks === 0) return "Geen acute energielekken. Mooi punt om vanuit te bouwen.";
+  if (leaks === 1) return "Eén gebied waar energie weglekt. Daar is winst te halen.";
+  return `${leaks} gebieden waar energie weglekt. Dat verklaart waarschijnlijk veel.`;
+}
